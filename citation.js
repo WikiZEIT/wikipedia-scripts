@@ -1355,29 +1355,34 @@
         return ensurePrzypisy(source.trimEnd() + '\n\n' + section);
     }
 
+    // Indeks za zamykającym "}}" szablonu zaczynającego się na pozycji `start`,
+    // albo -1 gdy nawiasy się nie domykają. Zagnieżdżone szablony są liczone,
+    // więc parametr może sam być szablonem.
+    function templateEnd(text, start) {
+        var depth = 0;
+        for (var i = start; i < text.length - 1; i++) {
+            if (text[i] === '{' && text[i + 1] === '{') {
+                depth++;
+                i++;
+            } else if (text[i] === '}' && text[i + 1] === '}') {
+                depth--;
+                i++;
+                if (depth === 0) {
+                    return i + 1;
+                }
+            }
+        }
+        return -1;
+    }
+
     function matchCytujTemplates(text) {
         var results = [];
         var re = /\{\{[Cc]ytuj\b/gi;
         var m;
         while ((m = re.exec(text)) !== null) {
-            var start = m.index;
-            var depth = 0;
-            var end = -1;
-            for (var i = start; i < text.length - 1; i++) {
-                if (text[i] === '{' && text[i + 1] === '{') {
-                    depth++;
-                    i++;
-                } else if (text[i] === '}' && text[i + 1] === '}') {
-                    depth--;
-                    i++;
-                    if (depth === 0) {
-                        end = i + 1;
-                        break;
-                    }
-                }
-            }
+            var end = templateEnd(text, m.index);
             if (end !== -1) {
-                results.push(text.slice(start, end));
+                results.push(text.slice(m.index, end));
             }
         }
         return results;
@@ -1705,12 +1710,23 @@
         return name;
     }
 
-    function buildSubRefString(book, page) {
-        var name = refName(book);
-        if (!page) {
+    // Znacznik podprzypisu. `loc` (lokalizacja z {{odn}}, np. tytuł rozdziału)
+    // trafia do `details` bez przedrostka, przed numerem strony — w kolejności,
+    // w jakiej wyświetla je szablon {{odn}}.
+    function buildSubRefTag(name, page, loc) {
+        var parts = [];
+        if (loc) parts.push(loc);
+        if (page) parts.push('s. ' + page);
+        if (!parts.length) {
             return '<ref name="' + name + '" />';
         }
-        return '<ref name="' + name + '" details="s. ' + page + '" />';
+        // Cudzysłów zamknąłby atrybut, więc musi być encją.
+        var details = parts.join(', ').replace(/"/g, '&quot;');
+        return '<ref name="' + name + '" details="' + details + '" />';
+    }
+
+    function buildSubRefString(book, page, loc) {
+        return buildSubRefTag(refName(book), page, loc);
     }
 
     // Szablon cytowania bez pól sterujących gadżetu: `odn` wiąże wpis
@@ -1988,6 +2004,40 @@
         return result;
     }
 
+    // Zamienia każde {{odn|...}} w tekście na wynik `fn(full, paramsStr)`.
+    // Koniec szablonu wyznaczają zliczane nawiasy, więc parametr może zawierać
+    // szablon (np. loc = {{small|Rozdział 3}}). {{odn/id|...}} to inny szablon —
+    // kotwica we wpisie bibliografii — i nie jest dopasowywany.
+    function replaceOdnTemplates(text, fn) {
+        var re = /\{\{odn\s*(?=[|}])/g;
+        var result = '';
+        var last = 0;
+        var m;
+        while ((m = re.exec(text)) !== null) {
+            var end = templateEnd(text, m.index);
+            if (end === -1) continue;
+            var paramsStr = text.slice(m.index + m[0].length, end - 2);
+            result += text.slice(last, m.index) + fn(text.slice(m.index, end), paramsStr);
+            last = end;
+            re.lastIndex = end;
+        }
+        return result + text.slice(last);
+    }
+
+    function parseOdnParams(paramsStr) {
+        var positional = [];
+        var named = {};
+        splitTemplateParams(paramsStr.replace(/^\|/, '')).forEach(function (p) {
+            var eq = p.indexOf('=');
+            if (eq === -1) {
+                positional.push(p.trim());
+            } else {
+                named[p.slice(0, eq).trim()] = p.slice(eq + 1).trim();
+            }
+        });
+        return { positional: positional, named: named };
+    }
+
     function findOdnUsages(source) {
         if (typeof source !== 'string') return {};
         var bib = findBibliography(source);
@@ -1995,12 +2045,8 @@
             ? source.slice(0, bib.headerStart) + source.slice(bib.contentEnd)
             : source;
         var used = {};
-        body.replace(/\{\{odn\b([^}]*)\}\}/g, function (full, paramsStr) {
-            var params = splitTemplateParams(paramsStr.replace(/^\|/, ''));
-            var positional = params
-                .filter(function (p) { return p.indexOf('=') === -1; })
-                .map(function (p) { return p.trim(); });
-            var name = sanitizeRefName(positional.join('_'));
+        replaceOdnTemplates(body, function (full, paramsStr) {
+            var name = sanitizeRefName(parseOdnParams(paramsStr).positional.join('_'));
             if (name) used[name] = true;
             return full;
         });
@@ -2037,24 +2083,11 @@
 
     function migrateOdnToSubRefs(source) {
         if (typeof source !== 'string') return source;
-        return source.replace(/\{\{odn\b([^}]*)\}\}/g, function (full, paramsStr) {
-            var params = splitTemplateParams(paramsStr.replace(/^\|/, ''));
-            var positional = [];
-            var named = {};
-            params.forEach(function (p) {
-                var eq = p.indexOf('=');
-                if (eq === -1) {
-                    positional.push(p.trim());
-                } else {
-                    named[p.slice(0, eq).trim()] = p.slice(eq + 1).trim();
-                }
-            });
-            var name = sanitizeRefName(positional.join('_'));
+        return replaceOdnTemplates(source, function (full, paramsStr) {
+            var params = parseOdnParams(paramsStr);
+            var name = sanitizeRefName(params.positional.join('_'));
             if (!name) return full; // nic do migracji
-            var page = named.s || '';
-            return page
-                ? '<ref name="' + name + '" details="s. ' + page + '" />'
-                : '<ref name="' + name + '" />';
+            return buildSubRefTag(name, params.named.s, params.named.loc);
         });
     }
 

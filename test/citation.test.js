@@ -2068,6 +2068,47 @@ describe('migrateOdnToSubRefs', () => {
         expect(api.migrateOdnToSubRefs(source))
             .toBe('Y<ref name="Wimmer_red_1973" details="s. 5" />.');
     });
+
+    it('puts loc verbatim before the page in details', () => {
+        const source = 'Tekst{{odn|Nowak|2019|s=100|loc=Rozdział 3}}.';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('Tekst<ref name="Nowak_2019" details="Rozdział 3, s. 100" />.');
+    });
+
+    it('uses loc alone as details when no page given', () => {
+        const source = 'Tekst{{odn|Nowak|2019|loc=Rozdział 3}}.';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('Tekst<ref name="Nowak_2019" details="Rozdział 3" />.');
+    });
+
+    it('keeps the order the odn template renders (loc, then page)', () => {
+        const source = '{{odn|Jankowski|Nowak|2005|loc=Rozdział 11. Dietetyka|s=83–85}}';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('<ref name="Jankowski_Nowak_2005" details="Rozdział 11. Dietetyka, s. 83–85" />');
+    });
+
+    it('escapes double quotes in loc so the details attribute stays valid', () => {
+        const source = '{{odn|Nowak|2019|s=5|loc=rozdz. "Wstęp"}}';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('<ref name="Nowak_2019" details="rozdz. &quot;Wstęp&quot;, s. 5" />');
+    });
+
+    it('ignores an empty loc parameter', () => {
+        const source = '{{odn|Nowak|2019|s=5|loc=}}';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('<ref name="Nowak_2019" details="s. 5" />');
+    });
+
+    it('leaves the {{odn/id|...}} anchor untouched', () => {
+        const source = '* {{Cytuj książkę |nazwisko=Wos |odn={{odn/id|Wos|2023}}}}';
+        expect(api.migrateOdnToSubRefs(source)).toBe(source);
+    });
+
+    it('keeps a nested template in loc intact', () => {
+        const source = '{{odn|Nowak|2019|loc={{small|Rozdział 3}}}}';
+        expect(api.migrateOdnToSubRefs(source))
+            .toBe('<ref name="Nowak_2019" details="{{small|Rozdział 3}}" />');
+    });
 });
 
 // =========================================================================
@@ -2179,6 +2220,15 @@ describe('findUnusedBibliographyBooks', () => {
     it('ignores named params (s=N) when computing the citation key', () => {
         const source = [
             '{{odn|Wos|2023|s=222}}.',
+            '== Bibliografia ==',
+            '* {{Cytuj książkę |nazwisko=Wos |rok=2023}}'
+        ].join('\n');
+        expect(api.findUnusedBibliographyBooks(source)).toEqual([]);
+    });
+
+    it('ignores loc with a nested template when computing the citation key', () => {
+        const source = [
+            '{{odn|Wos|2023|loc={{small|rozdz. 2}}}}.',
             '== Bibliografia ==',
             '* {{Cytuj książkę |nazwisko=Wos |rok=2023}}'
         ].join('\n');
