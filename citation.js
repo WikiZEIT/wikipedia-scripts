@@ -547,6 +547,10 @@
                                     }
                                 });
                             }
+                            // Pozycja jest w bibliografii, ale żaden wariant
+                            // ze strony źródłowej do niej nie pasuje (np. tytuł
+                            // rozdziału zmienił się u źródła). Bez zaznaczenia
+                            // zapis usunąłby ją po cichu.
                             if (isExisting && !Object.keys(preselected).length) {
                                 preselected[0] = true;
                             }
@@ -577,13 +581,13 @@
                             }
 
                             $variants.toggle(checkbox.isSelected());
-                            // setSelected(…, true) nie emituje zdarzenia, więc
-                            // nadrzędny i podrzędne pola nie zapętlają się.
+                            // Zaznaczenie książki tylko rozwija listę — który
+                            // rozdział trafi do bibliografii, wybiera
+                            // użytkownik. setSelected(…, true) nie emituje
+                            // zdarzenia, więc pola się nie zapętlają.
                             checkbox.on('change', function (selected) {
                                 $variants.toggle(selected);
-                                if (selected && !anyVariantSelected()) {
-                                    variantBoxes[0].setSelected(true, true);
-                                } else if (!selected) {
+                                if (!selected) {
                                     variantBoxes.forEach(function (box) {
                                         box.setSelected(false, true);
                                     });
