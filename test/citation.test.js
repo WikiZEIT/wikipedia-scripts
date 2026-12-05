@@ -1678,6 +1678,57 @@ describe('settings persistence', () => {
 });
 
 // =========================================================================
+//  buildReferenceString (what the Odn dialog inserts at the cursor)
+// =========================================================================
+describe('buildReferenceString', () => {
+    const book = { nazwisko: 'Kowalski', rok: '2020' };
+
+    beforeEach(() => {
+        localStorage.clear();
+    });
+
+    it('builds {{odn|…|s=N}} in legacy mode', () => {
+        expect(api.buildReferenceString(book, '42')).toBe('{{odn|Kowalski|2020|s=42}}');
+    });
+
+    it('ignores the details mode in legacy mode (odn takes a page only)', () => {
+        expect(api.buildReferenceString(book, '42', 'własny')).toBe('{{odn|Kowalski|2020|s=42}}');
+    });
+
+    it('prefixes the value with "s. " in sub-ref mode', () => {
+        api.saveSetting('podprzypisy', true);
+        expect(api.buildReferenceString(book, '42', 'strona'))
+            .toBe('<ref name="Kowalski_2020" details="s. 42" />');
+    });
+
+    it('treats the value as a page number when no mode is given', () => {
+        api.saveSetting('podprzypisy', true);
+        expect(api.buildReferenceString(book, '42'))
+            .toBe('<ref name="Kowalski_2020" details="s. 42" />');
+    });
+
+    it('writes the value verbatim as details in "własny" mode', () => {
+        api.saveSetting('podprzypisy', true);
+        expect(api.buildReferenceString(book, 'Rozdział 3', 'własny'))
+            .toBe('<ref name="Kowalski_2020" details="Rozdział 3" />');
+    });
+
+    it('omits details when the value is empty', () => {
+        api.saveSetting('podprzypisy', true);
+        expect(api.buildReferenceString(book, '', 'własny'))
+            .toBe('<ref name="Kowalski_2020" />');
+        expect(api.buildReferenceString(book, '', 'strona'))
+            .toBe('<ref name="Kowalski_2020" />');
+    });
+
+    it('escapes double quotes in verbatim details', () => {
+        api.saveSetting('podprzypisy', true);
+        expect(api.buildReferenceString(book, 'rozdz. "Wstęp"', 'własny'))
+            .toBe('<ref name="Kowalski_2020" details="rozdz. &quot;Wstęp&quot;" />');
+    });
+});
+
+// =========================================================================
 //  refName
 // =========================================================================
 describe('refName', () => {

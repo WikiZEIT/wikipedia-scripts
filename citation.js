@@ -40,6 +40,10 @@
 
     const DEFAULT_TEMPLATE = 'Cytuj książkę';
 
+    // Tryby pola `details` podprzypisu w oknie odnośnika.
+    const DETAILS_PAGE = 'strona';
+    const DETAILS_CUSTOM = 'własny';
+
     const citationHelper = window.citationHelper || {};
 
     function log() {
@@ -331,10 +335,16 @@
         }
     }
 
-    function buildReferenceString(book, page) {
-        return loadSetting('podprzypisy', false)
-            ? buildSubRefString(book, page)
-            : buildOdnString(book, page);
+    // Wartość z dialogu znaczy co innego w zależności od `mode`: w trybie
+    // `strona` to numer strony (dostaje przedrostek "s."), w trybie `własny`
+    // to gotowa treść atrybutu `details`. {{odn}} przyjmuje tylko stronę.
+    function buildReferenceString(book, value, mode) {
+        if (!loadSetting('podprzypisy', false)) {
+            return buildOdnString(book, value);
+        }
+        return mode === DETAILS_CUSTOM
+            ? buildSubRefString(book, '', value)
+            : buildSubRefString(book, value);
     }
 
     function readAllBibliography(source) {
@@ -1052,12 +1062,42 @@
             this.pageInput.on('enter', function () {
                 dialog.executeAction('insert');
             });
+            // Podprzypis ma dowolne `details`, więc obok pola stoi wybór
+            // znaczenia wpisanej wartości: numer strony albo cała treść.
+            this.detailsMode = new OO.ui.DropdownInputWidget({
+                options: [
+                    { data: DETAILS_PAGE, label: 'strona' },
+                    { data: DETAILS_CUSTOM, label: 'własny' }
+                ],
+                value: DETAILS_PAGE
+            });
+            this.detailsMode.$element.css({ flex: '0 0 8em', 'margin-right': '0.5em' });
+            this.pageInput.$element.css({ flex: '1 1 auto' });
+            this.detailsMode.on('change', function () {
+                dialog._updateDetailsMode();
+            });
+
+            var detailsRow = new OO.ui.Widget();
+            detailsRow.$element.css({ display: 'flex', 'align-items': 'flex-start' });
+            detailsRow.$element.append(this.detailsMode.$element, this.pageInput.$element);
+            this.detailsField = new OO.ui.FieldLayout(detailsRow, { label: 'Strona', align: 'top' });
 
             this.selector.appendTo(this.panel.$element);
-            this.panel.$element.append(
-                new OO.ui.FieldLayout(this.pageInput, { label: 'Strona', align: 'top' }).$element
-            );
+            this.panel.$element.append(this.detailsField.$element);
             this.$body.append(this.panel.$element);
+        };
+
+        // Wybór trybu ma sens tylko dla podprzypisów — {{odn}} przyjmuje
+        // wyłącznie numer strony (parametr `s`).
+        OdnDialog.prototype._updateDetailsMode = function () {
+            var subRefs = loadSetting('podprzypisy', false);
+            var custom = subRefs && this.detailsMode.getValue() === DETAILS_CUSTOM;
+            this.detailsMode.$element.toggle(subRefs);
+            this.detailsField.setLabel(custom ? 'Szczegóły' : 'Strona');
+            this.pageInput.$input.attr(
+                'placeholder',
+                custom ? 'Treść przypisu, np. Rozdział 3' : 'Numer strony'
+            );
         };
 
         OdnDialog.prototype.getSetupProcess = function (data) {
@@ -1066,6 +1106,8 @@
                     this._surface = data.surface;
                     this._fragment = data.fragment;
                     this.pageInput.setValue('');
+                    this.detailsMode.setValue(DETAILS_PAGE);
+                    this._updateDetailsMode();
                     this.selector.setBooks(data.books);
                 }, this);
         };
@@ -1086,13 +1128,14 @@
                         return $.Deferred().reject(new OO.ui.Error('Wybierz książkę')).promise();
                     });
                 }
-                var page = this.pageInput.getValue();
+                var value = this.pageInput.getValue();
+                var mode = this.detailsMode.getValue();
                 var fragment = this._fragment;
                 return new OO.ui.Process(function () {
                     if (fragment) {
-                        this._endPos = insertAtCursor(fragment, buildReferenceString(book, page));
+                        this._endPos = insertAtCursor(fragment, buildReferenceString(book, value, mode));
                     } else {
-                        insertAtCursorWikiEditor(buildReferenceString(book, page));
+                        insertAtCursorWikiEditor(buildReferenceString(book, value, mode));
                     }
                     this.close({ action: 'insert' });
                 }, this);
@@ -2490,6 +2533,7 @@
         saveSetting: saveSetting,
         refName: refName,
         buildSubRefString: buildSubRefString,
+        buildReferenceString: buildReferenceString,
         buildInlineRefString: buildInlineRefString,
         pageParam: pageParam,
         buildReferencesBlock: buildReferencesBlock,
