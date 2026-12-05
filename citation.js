@@ -15,7 +15,7 @@
  * strona wkazywana w page, powinna zawierać książki używające szablonów {{Cytuj ...}}
  *
  * @author [[w:pl:User:Jcubic]]
- * @date 2026-10-24 10:41:26+0200
+ * @date 2026-12-05 15:40:14+0100
  */
 (() => {
     /* v8 ignore start -- GUI initialization and editor integration */
