@@ -105,6 +105,35 @@ var citationHelper = {
 importScript('User:Admin/citationHelper.js');
 WIKI
 
+echo "Creating stub templates..."
+docker compose exec -T mediawiki php maintenance/run.php edit \
+  --user Admin \
+  --summary "Stub template for testing" \
+  "Szablon:Cytuj książkę" << 'WIKI'
+<includeonly>{{#if:{{{nazwisko|}}}|{{{nazwisko}}}{{#if:{{{imię|}}}|, {{{imię}}}}}: }}''{{{tytuł|}}}''{{#if:{{{rozdział|}}}|, rozdz. „{{{rozdział}}}”}}{{#if:{{{rok|{{{data|}}}}}}|, {{{rok|{{{data}}}}}}}}{{#if:{{{strony|}}}|, s. {{{strony}}}}}.</includeonly><noinclude>Uproszczony szablon testowy.</noinclude>
+WIKI
+
+docker compose exec -T mediawiki php maintenance/run.php edit \
+  --user Admin \
+  --summary "Stub template for testing" \
+  "Szablon:Cytuj pismo" << 'WIKI'
+<includeonly>{{#if:{{{nazwisko|}}}|{{{nazwisko}}}{{#if:{{{imię|}}}|, {{{imię}}}}}: }}''{{{tytuł|}}}''{{#if:{{{czasopismo|}}}|, {{{czasopismo}}}}}{{#if:{{{rok|{{{data|}}}}}}|, {{{rok|{{{data}}}}}}}}{{#if:{{{strony|}}}|, s. {{{strony}}}}}.</includeonly><noinclude>Uproszczony szablon testowy.</noinclude>
+WIKI
+
+docker compose exec -T mediawiki php maintenance/run.php edit \
+  --user Admin \
+  --summary "Stub template for testing" \
+  "Szablon:Przypisy" << 'WIKI'
+<includeonly><references /></includeonly><noinclude>Uproszczony szablon testowy.</noinclude>
+WIKI
+
+docker compose exec -T mediawiki php maintenance/run.php edit \
+  --user Admin \
+  --summary "Stub template for testing" \
+  "Szablon:Odn" << 'WIKI'
+<includeonly><ref>{{{1|}}}{{#if:{{{2|}}}| i {{{2}}}}} {{#if:{{{3|}}}|{{{3}}}}}{{#if:{{{loc|}}}|, {{{loc}}}}}{{#if:{{{s|}}}|, s. {{{s}}}}}</ref></includeonly><noinclude>Uproszczony szablon testowy.</noinclude>
+WIKI
+
 echo "Creating test source page with books..."
 docker compose exec -T mediawiki php maintenance/run.php edit \
   --user Admin \
@@ -171,7 +200,10 @@ docker compose exec -T mediawiki php maintenance/run.php edit \
 var citationHelper = {
    page: 'User:Admin/sources'
 };
-importScript('Użytkownik:Jcubic/CitationHelper.js');
+// Skrypt podmieniany jest przy każdym deploy.sh, a action=raw ma max-age 5
+// godzin — bez parametru z czasem przeglądarka trzyma starą wersję.
+mw.loader.load(mw.config.get('wgScript') +
+    '?title=U%C5%BCytkownik:Jcubic/CitationHelper.js&action=raw&ctype=text/javascript&cachebust=' + Date.now());
 WIKI
 
 echo "Enabling lib-toolbar gadget for Agent user..."

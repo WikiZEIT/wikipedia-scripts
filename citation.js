@@ -15,7 +15,7 @@
  * strona wkazywana w page, powinna zawierać książki używające szablonów {{Cytuj ...}}
  *
  * @author [[w:pl:User:Jcubic]]
- * @date 2026-12-05 15:40:14+0100
+ * @date 2026-12-06 12:35:03+0100
  */
 (() => {
     /* v8 ignore start -- GUI initialization and editor integration */
@@ -115,7 +115,7 @@
         BibTool.static.autoAddToCatchall = false;
         BibTool.prototype.onUpdateState = function () {
             var surface = ve.init.target && ve.init.target.getSurface && ve.init.target.getSurface();
-            this.toggle(!!(surface && surface.getMode() === 'source'));
+            this.toggle(!!surface);
         };
         BibTool.prototype.onSelect = function () {
             this.setActive(false);
@@ -124,6 +124,7 @@
                 var result = readAllBibliography(source);
                 windowManager.openWindow(bibDialog, {
                     surface: surface,
+                    source: source,
                     existingMain: result.main,
                     existingNested: result.nested
                 });
@@ -149,7 +150,7 @@
                         surfaceModel.setLinearSelection(new ve.Range(dialog._savedEndPos));
                         dialog._savedEndPos = null;
                     }
-                    if (codeMirror) {
+                    if (codeMirror && codeMirror.isActive) {
                         codeMirror.focus();
                     } else {
                         surface.getView().$attachedRootNode[0].focus();
@@ -167,7 +168,7 @@
         OdnTool.static.autoAddToCatchall = false;
         OdnTool.prototype.onUpdateState = function () {
             var surface = ve.init.target && ve.init.target.getSurface && ve.init.target.getSurface();
-            this.toggle(!!(surface && surface.getMode() === 'source'));
+            this.toggle(!!surface);
         };
         OdnTool.prototype.onSelect = function () {
             this.setActive(false);
@@ -188,7 +189,7 @@
         InlineRefTool.static.autoAddToCatchall = false;
         InlineRefTool.prototype.onUpdateState = function () {
             var surface = ve.init.target && ve.init.target.getSurface && ve.init.target.getSurface();
-            this.toggle(!!(surface && surface.getMode() === 'source'));
+            this.toggle(!!surface);
         };
         InlineRefTool.prototype.onSelect = function () {
             this.setActive(false);
@@ -454,6 +455,7 @@
             return BibliographyDialog.super.prototype.getSetupProcess.call(this, data)
                 .next(function () {
                     this._surface = data.surface;
+                    this._source = data.source;
                     this.$list.empty();
                     this.$messages.empty();
                     this._checkboxes = [];
@@ -667,7 +669,13 @@
                 }, this);
         };
 
+        // Tryb wizualny nie trzyma wikitekstu — serializacja idzie przez API,
+        // więc okno pracuje na kopii wczytanej przy otwarciu i odświeżanej
+        // po każdym zapisie.
         BibliographyDialog.prototype._readCurrentSource = function () {
+            if (isVisualMode(this._surface)) {
+                return this._source || '';
+            }
             if (this._surface) {
                 return this._surface.getModel().getDom();
             }
@@ -727,17 +735,27 @@
                 }
                 // Po sortowaniu, żeby litery szły w kolejności wpisów.
                 assignOdnLetters(mainBooks);
+                var dialog = this;
                 return new OO.ui.Process(function () {
-                    if (surface) {
-                        updateBibliography(surface, mainBooks);
-                    } else {
+                    function finish() {
+                        var notification = buildOdnNotification(odnArticleCount, odnSourceCount);
+                        if (notification) {
+                            mw.notify($('<span>').html(notification.replace(/odn = tak/g, '<code><small>odn = tak</small></code>')));
+                        }
+                        dialog.close({ action: 'save' });
+                    }
+                    if (!surface) {
                         updateBibliographyWikiEditor(mainBooks);
+                        finish();
+                        return;
                     }
-                    var notification = buildOdnNotification(odnArticleCount, odnSourceCount);
-                    if (notification) {
-                        mw.notify($('<span>').html(notification.replace(/odn = tak/g, '<code><small>odn = tak</small></code>')));
-                    }
-                    this.close({ action: 'save' });
+                    return updateBibliography(surface, mainBooks)
+                        .then(function (newSource) {
+                            if (newSource) dialog._source = newSource;
+                            finish();
+                        }, function () {
+                            mw.notify('Nie udało się zapisać bibliografii.', { type: 'error' });
+                        });
                 }, this);
             }
             if (action === 'normalize') {
@@ -755,20 +773,18 @@
                         if (!selected.length) return;
                         var newSource = applyNormalizations(source, selected);
                         if (newSource === source) return;
+                        var done = function () {
+                            dialog._source = newSource;
+                            mw.notify('Znormalizowano ' + selected.length + ' wpis(ów) bibliografii.');
+                        };
                         if (surface) {
-                            var surfaceModel = surface.getModel();
-                            var range = new ve.Range(1, surfaceModel.getDocument().data.getLength());
-                            if (codeMirror && codeMirror.isActive) {
-                                codeMirror.toggle(false);
-                                surfaceModel.getLinearFragment(range).insertContent(newSource);
-                                codeMirror.toggle(true);
-                            } else {
-                                surfaceModel.getLinearFragment(range).insertContent(newSource);
-                            }
+                            replacePageWikitext(surface, newSource).then(done, function () {
+                                mw.notify('Nie udało się znormalizować bibliografii.', { type: 'error' });
+                            });
                         } else {
                             $('#wpTextbox1').textSelection('setContents', newSource);
+                            done();
                         }
-                        mw.notify('Znormalizowano ' + selected.length + ' wpis(ów) bibliografii.');
                     };
                     normalizationManager.openWindow(normalizationDialog, {
                         candidates: candidates,
@@ -780,25 +796,16 @@
                 var surface = this._surface;
                 var dialog = this;
                 return new OO.ui.Process(function () {
-                    var source, applyNewSource;
-                    if (surface) {
-                        var surfaceModel = surface.getModel();
-                        source = surfaceModel.getDom();
-                        applyNewSource = function (newSrc) {
-                            var range = new ve.Range(1, surfaceModel.getDocument().data.getLength());
-                            if (codeMirror && codeMirror.isActive) {
-                                codeMirror.toggle(false);
-                                surfaceModel.getLinearFragment(range).insertContent(newSrc);
-                                codeMirror.toggle(true);
-                            } else {
-                                surfaceModel.getLinearFragment(range).insertContent(newSrc);
-                            }
-                        };
-                    } else {
-                        var $tb = $('#wpTextbox1');
-                        source = $tb.textSelection('getContents');
-                        applyNewSource = function (newSrc) { $tb.textSelection('setContents', newSrc); };
-                    }
+                    var source = dialog._readCurrentSource();
+                    var applyNewSource = function (newSrc) {
+                        if (!surface) {
+                            $('#wpTextbox1').textSelection('setContents', newSrc);
+                            return $.Deferred().resolve(null).promise();
+                        }
+                        return replacePageWikitext(surface, newSrc).then(function () {
+                            dialog._source = newSrc;
+                        });
+                    };
 
                     var unusedRefs = findUnusedRefNames(source);
                     var unusedBooks = findUnusedBibliographyBooks(source);
@@ -823,10 +830,13 @@
 
                     var newSource = removeUnusedReferences(source);
                     newSource = removeUnusedBibliographyEntries(newSource);
-                    applyNewSource(newSource);
-                    var removed = unusedRefs.concat(unusedBooks.map(refName));
-                    mw.notify('Usunięto nieużywane referencje: ' + removed.join(', '));
-                    dialog._refreshCleanupAbility();
+                    return applyNewSource(newSource).then(function () {
+                        var removed = unusedRefs.concat(unusedBooks.map(refName));
+                        mw.notify('Usunięto nieużywane referencje: ' + removed.join(', '));
+                        dialog._refreshCleanupAbility();
+                    }, function () {
+                        mw.notify('Nie udało się usunąć nieużywanych referencji.', { type: 'error' });
+                    });
                 }, this);
             }
             return BibliographyDialog.super.prototype.getActionProcess.call(this, action);
@@ -1132,12 +1142,7 @@
                 var mode = this.detailsMode.getValue();
                 var fragment = this._fragment;
                 return new OO.ui.Process(function () {
-                    if (fragment) {
-                        this._endPos = insertAtCursor(fragment, buildReferenceString(book, value, mode));
-                    } else {
-                        insertAtCursorWikiEditor(buildReferenceString(book, value, mode));
-                    }
-                    this.close({ action: 'insert' });
+                    return insertAndClose(this, fragment, buildReferenceString(book, value, mode));
                 }, this);
             }
             return OdnDialog.super.prototype.getActionProcess.call(this, action);
@@ -1231,12 +1236,7 @@
                 var ref = buildInlineRefString(book, this.pageInput.getValue().trim());
                 var fragment = this._fragment;
                 return new OO.ui.Process(function () {
-                    if (fragment) {
-                        this._endPos = insertAtCursor(fragment, ref);
-                    } else {
-                        insertAtCursorWikiEditor(ref);
-                    }
-                    this.close({ action: 'insert' });
+                    return insertAndClose(this, fragment, ref);
                 }, this);
             }
             return InlineRefDialog.super.prototype.getActionProcess.call(this, action);
@@ -1465,35 +1465,140 @@
     }
 
     function updateBibliography(surface, mainBooks) {
-        var surfaceModel = surface.getModel();
-        var source = surfaceModel.getDom();
-        if (!source) return;
-
-        var newSource = buildNewSourceForBooks(source, mainBooks);
-
-        if (newSource !== source) {
-            var view = surface.getView();
-            var $scrollable = view.$element.closest('.ve-ui-surface');
-            var scrollTop = $scrollable.length ? $scrollable.scrollTop() : 0;
-            var range = new ve.Range(1, surfaceModel.getDocument().data.getLength());
-            if (codeMirror && codeMirror.isActive) {
-                codeMirror.toggle(false);
-                surfaceModel.getLinearFragment(range).insertContent(newSource);
-                codeMirror.toggle(true);
-            } else {
-                surfaceModel.getLinearFragment(range).insertContent(newSource);
-            }
-            setTimeout(function () {
-                if ($scrollable.length) {
-                    $scrollable.scrollTop(scrollTop);
-                }
-            }, 0);
-        }
+        return getPageWikitext(surface).then(function (source) {
+            if (!source) return null;
+            var newSource = buildNewSourceForBooks(source, mainBooks);
+            if (newSource === source) return null;
+            return replacePageWikitext(surface, newSource).then(function () {
+                return newSource;
+            });
+        });
     }
 
-    // Wstawia tekst w miejscu kursora (VE, tryb źródłowy) i zwraca pozycję
-    // końca wstawki — dialog przywraca tam kursor po zamknięciu.
+    // W trybie wizualnym dokument to drzewo węzłów, nie tekst — wikitekst
+    // trzeba najpierw zamienić na HTML Parsoida, a ten na dokument VE.
+    // Tryb źródłowy przyjmuje tekst wprost.
+    function isVisualMode(surface) {
+        return !!surface && surface.getMode() === 'visual';
+    }
+
+    // Parsoid pakuje fragment w akapit. Przy wstawce w linii bierzemy jego
+    // wnętrze, inaczej w tekście pojawiłby się nowy blok.
+    function inlineRange(newDoc) {
+        var children = newDoc.getDocumentNode().children.filter(function (node) {
+            return node.getType() !== 'internalList';
+        });
+        return (children.length === 1 && children[0].canContainContent())
+            ? children[0].getRange()
+            : null;
+    }
+
+    // Dokument VE z HTML-a Parsoida. Odpowiednik
+    // ve.ui.MWWikitextStringTransferHandler.static.createDocumentFromParsoidHtml,
+    // ale bez przemapowania kluczy listy wewnętrznej: tamten tryb (wklejanie)
+    // zmienia zajętą nazwę przypisu na "Nazwa2", a gadżet potrzebuje nazw
+    // dokładnie takich, jakie zbudował — inaczej podprzypis
+    // <ref name="X" details="…" /> wskazywałby na nieistniejący przypis.
+    function documentFromParsoidHtml(html, targetDoc) {
+        var htmlDoc = ve.createDocumentFromHtml(html);
+        mw.libs.ve.stripRestbaseIds(htmlDoc);
+        mw.libs.ve.stripParsoidFallbackIds(htmlDoc.body);
+        var newDoc = ve.dm.converter.getModelFromDom(htmlDoc, {
+            targetDoc: targetDoc.getHtmlDocument()
+        });
+        // Parsoid dokłada listę przypisów, gdy w tekście są przypisy bez
+        // <references />. Taka lista powstaje ponownie przy wyświetlaniu,
+        // więc nie wstawiamy jej do dokumentu.
+        var data = newDoc.data.data;
+        var scratch = new ve.dm.Surface(newDoc);
+        for (var i = data.length - 1; i >= 0; i--) {
+            if (ve.getProp(data[i], 'attributes', 'mw', 'autoGenerated')) {
+                scratch.change(ve.dm.TransactionBuilder.static.newFromRemoval(
+                    newDoc,
+                    scratch.getDocument().getDocumentNode().getNodeFromOffset(i + 1).getOuterRange()
+                ));
+            }
+        }
+        // Kategorie, {{SORTUJ}} i podobne metadane VE zachowuje przy usuwaniu
+        // zakresu, więc przy podmianie treści zostają te z dokumentu. Kopie
+        // z nowego dokumentu trzeba zdjąć, bo inaczej dublują się przy
+        // każdym zapisie.
+        newDoc.getDocumentNode().children.filter(function (node) {
+            return node.constructor.static.isMetaData;
+        }).reverse().forEach(function (node) {
+            scratch.change(ve.dm.TransactionBuilder.static.newFromRemoval(
+                newDoc, node.getOuterRange(), true
+            ));
+        });
+        newDoc.data.cloneElements(true);
+        return newDoc;
+    }
+
+    function insertWikitextVisual(fragment, wikitext) {
+        var doc = fragment.getDocument();
+        return $.when(ve.init.target.parseWikitextFragment(wikitext, false, doc))
+            .then(function (resp) {
+                if (!resp || !resp.visualeditor || resp.visualeditor.result !== 'success') {
+                    return $.Deferred().reject(resp).promise();
+                }
+                var newDoc = documentFromParsoidHtml(resp.visualeditor.content, doc);
+                var surfaceModel = fragment.getSurface();
+                // Nawiasy wokół zmiany — całość to jeden krok cofnięcia.
+                surfaceModel.breakpoint();
+                fragment.insertDocument(newDoc, inlineRange(newDoc));
+                // Bez tego wstawiony węzeł zostaje zaznaczony i VE otwiera
+                // nad nim swoje menu kontekstowe.
+                fragment.collapseToEnd().select();
+                surfaceModel.breakpoint();
+                return null;
+            });
+    }
+
+    // Zakres treści dokumentu bez listy wewnętrznej (treści przypisów),
+    // którą VE utrzymuje sam.
+    function contentRange(surfaceModel) {
+        var doc = surfaceModel.getDocument();
+        var listNode = doc.getInternalList().getListNode();
+        var end = listNode
+            ? listNode.getOuterRange().from
+            : doc.getDocumentNode().getRange().end;
+        return new ve.Range(0, end);
+    }
+
+    function replacePageWikitext(surface, newSource) {
+        var surfaceModel = surface.getModel();
+        if (isVisualMode(surface)) {
+            return insertWikitextVisual(
+                surfaceModel.getLinearFragment(contentRange(surfaceModel), true),
+                newSource
+            );
+        }
+        var view = surface.getView();
+        var $scrollable = view.$element.closest('.ve-ui-surface');
+        var scrollTop = $scrollable.length ? $scrollable.scrollTop() : 0;
+        var range = new ve.Range(1, surfaceModel.getDocument().data.getLength());
+        if (codeMirror && codeMirror.isActive) {
+            codeMirror.toggle(false);
+            surfaceModel.getLinearFragment(range).insertContent(newSource);
+            codeMirror.toggle(true);
+        } else {
+            surfaceModel.getLinearFragment(range).insertContent(newSource);
+        }
+        setTimeout(function () {
+            if ($scrollable.length) {
+                $scrollable.scrollTop(scrollTop);
+            }
+        }, 0);
+        return $.Deferred().resolve(null).promise();
+    }
+
+    // Wstawia tekst w miejscu kursora (VE) i obiecuje pozycję końca wstawki —
+    // dialog przywraca tam kursor po zamknięciu. W trybie wizualnym pozycji
+    // nie ma, bo kursor ustawia sam fragment.
     function insertAtCursor(fragment, text) {
+        if (isVisualMode(ve.init.target.getSurface())) {
+            return insertWikitextVisual(fragment, text);
+        }
         var endPos = fragment.getSelection().getRange().from + text.length;
 
         if (codeMirror && codeMirror.isActive) {
@@ -1504,7 +1609,23 @@
             fragment.insertContent(text);
         }
 
-        return endPos;
+        return $.Deferred().resolve(endPos).promise();
+    }
+
+    // Wspólne zakończenie okien wstawiających. Okno zamyka się dopiero po
+    // wstawieniu, bo w trybie wizualnym idzie po drodze zapytanie do API.
+    function insertAndClose(dialog, fragment, text) {
+        if (!fragment) {
+            insertAtCursorWikiEditor(text);
+            dialog.close({ action: 'insert' });
+            return;
+        }
+        return insertAtCursor(fragment, text).then(function (endPos) {
+            dialog._endPos = endPos;
+            dialog.close({ action: 'insert' });
+        }, function () {
+            mw.notify('Nie udało się wstawić przypisu.', { type: 'error' });
+        });
     }
 
     /* v8 ignore stop */
@@ -1558,7 +1679,14 @@
     //  Helpers
     // =========================================================================
     /* v8 ignore start -- GUI/API helpers */
+    // W trybie źródłowym dokument VE jest tekstem; w wizualnym trzeba
+    // poprosić API o serializację drzewa (wraz z niezapisanymi zmianami).
     function getPageWikitext(surface) {
+        if (isVisualMode(surface)) {
+            return $.when(ve.init.target.getWikitextFragment(
+                surface.getModel().getDocument(), false
+            ));
+        }
         return $.Deferred().resolve(surface.getModel().getDom()).promise();
     }
 
