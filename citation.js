@@ -15,7 +15,7 @@
  * strona wkazywana w page, powinna zawierać książki używające szablonów {{Cytuj ...}}
  *
  * @author [[w:pl:User:Jcubic]]
- * @date 2026-12-06 12:35:03+0100
+ * @date 2026-12-06 13:04:16+0100
  */
 (() => {
     /* v8 ignore start -- GUI initialization and editor integration */
@@ -64,24 +64,30 @@
         console.error('[citation] getBibliography failed:', err);
     });
 
-    mw.hook('ext.CodeMirror.ready').add(function (cm) {
-        codeMirror = cm;
-    });
-
-    mw.hook('ve.activationComplete').add(() => {
-        log('[citation] VE activation complete');
-        initVE();
-    });
-
-    if (mw.config.get('wgAction') === 'edit' || mw.config.get('wgAction') === 'submit') {
-        log('[citation] loading WikiEditor modules...');
-        mw.loader.using(['jquery.textSelection', 'ext.gadget.lib-toolbar', 'oojs-ui-windows']).then(() => {
-            log('[citation] WikiEditor modules loaded, initializing...');
-            initWikiEditor();
-            log('[citation] WikiEditor initialized');
-        }).catch(function (err) {
-            console.error('[citation] mw.loader.using failed:', err);
+    // Uruchamiane na końcu pliku: mw.hook pamięta ostatnie wywołanie, więc
+    // gdy skrypt doładuje się po starcie edytora wizualnego, `add` wywołuje
+    // initVE od razu. Przy rejestracji na początku pliku dalsza jego część
+    // (m.in. metody prototypów) nie byłaby jeszcze wykonana.
+    function registerEditorHooks() {
+        mw.hook('ext.CodeMirror.ready').add(function (cm) {
+            codeMirror = cm;
         });
+
+        mw.hook('ve.activationComplete').add(() => {
+            log('[citation] VE activation complete');
+            initVE();
+        });
+
+        if (mw.config.get('wgAction') === 'edit' || mw.config.get('wgAction') === 'submit') {
+            log('[citation] loading WikiEditor modules...');
+            mw.loader.using(['jquery.textSelection', 'ext.gadget.lib-toolbar', 'oojs-ui-windows']).then(() => {
+                log('[citation] WikiEditor modules loaded, initializing...');
+                initWikiEditor();
+                log('[citation] WikiEditor initialized');
+            }).catch(function (err) {
+                console.error('[citation] mw.loader.using failed:', err);
+            });
+        }
     }
 
     function initVE() {
@@ -1519,29 +1525,26 @@
                 ));
             }
         }
-        // Kategorie, {{SORTUJ}} i podobne metadane VE zachowuje przy usuwaniu
-        // zakresu, więc przy podmianie treści zostają te z dokumentu. Kopie
-        // z nowego dokumentu trzeba zdjąć, bo inaczej dublują się przy
-        // każdym zapisie.
-        newDoc.getDocumentNode().children.filter(function (node) {
-            return node.constructor.static.isMetaData;
-        }).reverse().forEach(function (node) {
-            scratch.change(ve.dm.TransactionBuilder.static.newFromRemoval(
-                newDoc, node.getOuterRange(), true
-            ));
-        });
         newDoc.data.cloneElements(true);
         return newDoc;
     }
 
-    function insertWikitextVisual(fragment, wikitext) {
-        var doc = fragment.getDocument();
-        return $.when(ve.init.target.parseWikitextFragment(wikitext, false, doc))
+    // Wikitekst → dokument VE. Pusta odpowiedź API też jest błędem: wstawienie
+    // pustego dokumentu skasowałoby treść artykułu.
+    function parseWikitextToDocument(targetDoc, wikitext) {
+        return $.when(ve.init.target.parseWikitextFragment(wikitext, false, targetDoc))
             .then(function (resp) {
-                if (!resp || !resp.visualeditor || resp.visualeditor.result !== 'success') {
+                var content = resp && resp.visualeditor && resp.visualeditor.content;
+                if (!resp || !resp.visualeditor || resp.visualeditor.result !== 'success' || !content) {
                     return $.Deferred().reject(resp).promise();
                 }
-                var newDoc = documentFromParsoidHtml(resp.visualeditor.content, doc);
+                return documentFromParsoidHtml(content, targetDoc);
+            });
+    }
+
+    function insertWikitextVisual(fragment, wikitext) {
+        return parseWikitextToDocument(fragment.getDocument(), wikitext)
+            .then(function (newDoc) {
                 var surfaceModel = fragment.getSurface();
                 // Nawiasy wokół zmiany — całość to jeden krok cofnięcia.
                 surfaceModel.breakpoint();
@@ -1552,6 +1555,28 @@
                 surfaceModel.breakpoint();
                 return null;
             });
+    }
+
+    // Podmiana całej treści dokumentu. Usunięcie musi objąć metadane
+    // (kategorie, {{SORTUJ}}, komentarze, znaczniki Parsoida): VE domyślnie
+    // zachowuje je przy kasowaniu zakresu, a zostawione trafiają w środek
+    // wstawianej treści. Wstawianie przerywa się wtedy wyjątkiem
+    // "Cannot add a child to mwAlienMeta node" — po usuniętej treści,
+    // więc artykuł zostaje pusty. Metadane wnosi nowy dokument.
+    function replaceAllVisual(surfaceModel, wikitext) {
+        var doc = surfaceModel.getDocument();
+        return parseWikitextToDocument(doc, wikitext).then(function (newDoc) {
+            surfaceModel.breakpoint();
+            surfaceModel.change(ve.dm.TransactionBuilder.static.newFromRemoval(
+                doc, contentRange(surfaceModel), true
+            ));
+            // Zakres liczony ponownie — usunięcie przesunęło listę wewnętrzną.
+            surfaceModel.getLinearFragment(contentRange(surfaceModel), true)
+                .insertDocument(newDoc, null);
+            surfaceModel.setNullSelection();
+            surfaceModel.breakpoint();
+            return null;
+        });
     }
 
     // Zakres treści dokumentu bez listy wewnętrznej (treści przypisów),
@@ -1568,10 +1593,7 @@
     function replacePageWikitext(surface, newSource) {
         var surfaceModel = surface.getModel();
         if (isVisualMode(surface)) {
-            return insertWikitextVisual(
-                surfaceModel.getLinearFragment(contentRange(surfaceModel), true),
-                newSource
-            );
+            return replaceAllVisual(surfaceModel, newSource);
         }
         var view = surface.getView();
         var $scrollable = view.$element.closest('.ve-ui-surface');
@@ -2678,4 +2700,6 @@
         diffTokens: diffTokens,
         applyNormalizations: applyNormalizations
     };
+
+    registerEditorHooks();
 })();
