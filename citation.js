@@ -1,10 +1,10 @@
 /**
  * Narzędzie: Citation Helper
- * Dodaje dwa nowe guziki:
- *   1. Bibliografia - okno które umożliwia dodawanie biobliografii
- *   2. Odn - wstawia szablon {{odn}} w miejsce kursora
+ * Dodaje trzy nowe guziki:
+ *   1. Bibliografia – okno które umożliwia dodawanie biobliografii
+ *   2. Odn/Podprzypisy – wstawia szablon {{odn}} w miejsce kursora
+ *   3. Cytuj – wstawia dany szablon cytuj bezpośrenido
  *
- * działa w edytorze kodu 2017 oraz w starym edytorze WikiEditor (2010)
  * dokumentacja skryptu: [[Wikipedia:Narzędzia/CitationHelper]]
  *
  * konfiguracja:
