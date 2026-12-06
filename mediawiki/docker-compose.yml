@@ -10,7 +10,7 @@ services:
       - db_data:/var/lib/mysql
 
   mediawiki:
-    image: mediawiki:1.45
+    image: mediawiki:1.47
     ports:
       - "8180:80"
     volumes:
