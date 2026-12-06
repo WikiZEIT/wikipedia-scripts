@@ -15,7 +15,7 @@
  * strona wkazywana w page, powinna zawierać książki używające szablonów {{Cytuj ...}}
  *
  * @author [[w:pl:User:Jcubic]]
- * @date 2026-12-06 13:04:16+0100
+ * @date 2026-12-06 18:15:48+0100
  */
 (() => {
     /* v8 ignore start -- GUI initialization and editor integration */
@@ -1542,6 +1542,44 @@
             });
     }
 
+    // Klucz przypisu głównego: nowsze wersje Cite trzymają go w `mainListKey`
+    // (razem z `mainListIndex`), starsze w `mainRefKey`.
+    function subRefMainKey(node) {
+        return node.getAttribute('mainListKey') || node.getAttribute('mainRefKey') || null;
+    }
+
+    // Podprzypis wstawiony jako osobny fragment wikitekstu przynosi własną
+    // kopię pozycji przypisu głównego. Lista wewnętrzna wczytanego dokumentu
+    // nie ma wypełnionego indeksu kluczy, więc VE nie rozpoznaje duplikatu
+    // i dokłada pustą pozycję — podprzypis wskazuje na nią zamiast na
+    // prawdziwy przypis. Okno przypisu pokazuje wtedy sam szczegół bez
+    // cytowania, a lista przypisów nie łączy ich w parę (naprawiało to dopiero
+    // przełączenie na kod źródłowy i z powrotem). Kierujemy `mainListIndex`
+    // na pozycję istniejącego przypisu.
+    function relinkSubReferences(surfaceModel) {
+        var doc = surfaceModel.getDocument();
+        var mainIndexes = {};
+        var subRefs = [];
+        doc.getDocumentNode().traverse(function (node) {
+            if (node.getType() !== 'mwReference') return;
+            var mainKey = subRefMainKey(node);
+            if (mainKey) {
+                if (node.getAttribute('mainListIndex') !== undefined) {
+                    subRefs.push({ node: node, mainKey: mainKey });
+                }
+            } else {
+                mainIndexes[node.getAttribute('listKey')] = node.getAttribute('listIndex');
+            }
+        });
+        subRefs.forEach(function (sub) {
+            var index = mainIndexes[sub.mainKey];
+            if (index === undefined || sub.node.getAttribute('mainListIndex') === index) return;
+            surfaceModel.change(ve.dm.TransactionBuilder.static.newFromAttributeChanges(
+                doc, sub.node.getOuterRange().from, { mainListIndex: index }
+            ));
+        });
+    }
+
     function insertWikitextVisual(fragment, wikitext) {
         return parseWikitextToDocument(fragment.getDocument(), wikitext)
             .then(function (newDoc) {
@@ -1549,6 +1587,7 @@
                 // Nawiasy wokół zmiany — całość to jeden krok cofnięcia.
                 surfaceModel.breakpoint();
                 fragment.insertDocument(newDoc, inlineRange(newDoc));
+                relinkSubReferences(surfaceModel);
                 // Bez tego wstawiony węzeł zostaje zaznaczony i VE otwiera
                 // nad nim swoje menu kontekstowe.
                 fragment.collapseToEnd().select();
@@ -1573,6 +1612,7 @@
             // Zakres liczony ponownie — usunięcie przesunęło listę wewnętrzną.
             surfaceModel.getLinearFragment(contentRange(surfaceModel), true)
                 .insertDocument(newDoc, null);
+            relinkSubReferences(surfaceModel);
             surfaceModel.setNullSelection();
             surfaceModel.breakpoint();
             return null;
