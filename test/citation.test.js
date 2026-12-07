@@ -1474,6 +1474,32 @@ describe('buildOdnNotification', () => {
         expect(api.buildOdnNotification(0, 0)).toBeNull();
     });
 
+    it('confirms a bibliography save', () => {
+        expect(api.buildSaveNotification(3, false)).toBe('Zaktualizowano bibliografię: 3 pozycje.');
+    });
+
+    it('confirms a save in sub-reference mode', () => {
+        expect(api.buildSaveNotification(3, true)).toBe('Zaktualizowano przypisy główne: 3 pozycje.');
+    });
+
+    it('uses the singular form for one entry', () => {
+        expect(api.buildSaveNotification(1, false)).toBe('Zaktualizowano bibliografię: 1 pozycja.');
+    });
+
+    it('uses the "pozycji" form for five and more', () => {
+        expect(api.buildSaveNotification(5, false)).toBe('Zaktualizowano bibliografię: 5 pozycji.');
+        expect(api.buildSaveNotification(0, false)).toBe('Zaktualizowano bibliografię: 0 pozycji.');
+    });
+
+    it('uses the "pozycji" form for the teens', () => {
+        expect(api.buildSaveNotification(12, false)).toBe('Zaktualizowano bibliografię: 12 pozycji.');
+        expect(api.buildSaveNotification(14, false)).toBe('Zaktualizowano bibliografię: 14 pozycji.');
+    });
+
+    it('uses the "pozycje" form for 22 to 24', () => {
+        expect(api.buildSaveNotification(22, false)).toBe('Zaktualizowano bibliografię: 22 pozycje.');
+    });
+
     it('uses "brakujących" for many (5+)', () => {
         const msg = api.buildOdnNotification(5, 0);
         expect(msg).toContain('brakujących');

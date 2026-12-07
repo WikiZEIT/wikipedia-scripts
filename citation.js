@@ -8,6 +8,7 @@
  * dokumentacja skryptu: [[Wikipedia:Narzędzia/CitationHelper]]
  *
  * konfiguracja:
+ *
  * var  citationHelper = {
  *   page: 'Wikipedysta:<user>/brudnopis'
  * };
@@ -15,7 +16,7 @@
  * strona wkazywana w page, powinna zawierać książki używające szablonów {{Cytuj ...}}
  *
  * @author [[w:pl:User:Jcubic]]
- * @date 2026-12-06 18:15:48+0100
+ * @date 2026-12-06 20:44:03+0100
  */
 (() => {
     /* v8 ignore start -- GUI initialization and editor integration */
@@ -126,13 +127,24 @@
         BibTool.prototype.onSelect = function () {
             this.setActive(false);
             var surface = ve.init.target.getSurface();
+            var surfaceModel = surface.getModel();
+            var selection = surfaceModel.getSelection();
+            var cursor = selection instanceof ve.dm.LinearSelection
+                ? selection.getRange().start
+                : 0;
             getPageWikitext(surface).then(function (source) {
                 var result = readAllBibliography(source);
-                windowManager.openWindow(bibDialog, {
+                var instance = windowManager.openWindow(bibDialog, {
                     surface: surface,
                     source: source,
                     existingMain: result.main,
                     existingNested: result.nested
+                });
+                instance.closed.then(function () {
+                    // Po zamknięciu okna VE ustawia kursor na początku
+                    // dokumentu — nad artykułem podświetla się "Wstaw akapit",
+                    // a widok podskakuje. Wracamy tam, gdzie kursor był.
+                    restoreCursor(surfaceModel, cursor);
                 });
             });
         };
@@ -744,6 +756,7 @@
                 var dialog = this;
                 return new OO.ui.Process(function () {
                     function finish() {
+                        mw.notify(buildSaveNotification(mainBooks.length, loadSetting('podprzypisy', false)));
                         var notification = buildOdnNotification(odnArticleCount, odnSourceCount);
                         if (notification) {
                             mw.notify($('<span>').html(notification.replace(/odn = tak/g, '<code><small>odn = tak</small></code>')));
@@ -1558,25 +1571,56 @@
     // na pozycję istniejącego przypisu.
     function relinkSubReferences(surfaceModel) {
         var doc = surfaceModel.getDocument();
-        var mainIndexes = {};
+        var internalList = doc.getInternalList();
+        var mains = {};
         var subRefs = [];
+        // Zmiana atrybutu nie przesuwa pozycji, więc offsety zebrane teraz
+        // zostają ważne po kolejnych transakcjach.
         doc.getDocumentNode().traverse(function (node) {
             if (node.getType() !== 'mwReference') return;
             var mainKey = subRefMainKey(node);
+            var entry = {
+                offset: node.getOuterRange().from,
+                listIndex: node.getAttribute('listIndex'),
+                contentsUsed: node.getAttribute('contentsUsed'),
+                mainListIndex: node.getAttribute('mainListIndex')
+            };
             if (mainKey) {
-                if (node.getAttribute('mainListIndex') !== undefined) {
-                    subRefs.push({ node: node, mainKey: mainKey });
-                }
+                entry.mainKey = mainKey;
+                subRefs.push(entry);
             } else {
-                mainIndexes[node.getAttribute('listKey')] = node.getAttribute('listIndex');
+                mains[node.getAttribute('listKey')] = entry;
             }
         });
-        subRefs.forEach(function (sub) {
-            var index = mainIndexes[sub.mainKey];
-            if (index === undefined || sub.node.getAttribute('mainListIndex') === index) return;
+
+        function setAttributes(entry, attributes) {
             surfaceModel.change(ve.dm.TransactionBuilder.static.newFromAttributeChanges(
-                doc, sub.node.getOuterRange().from, { mainListIndex: index }
+                doc, entry.offset, attributes
             ));
+        }
+
+        function holdsContent(entry) {
+            var item = internalList.getItemNode(entry.listIndex);
+            return !!(item && !item.getRange().isCollapsed());
+        }
+
+        subRefs.forEach(function (sub) {
+            var main = mains[sub.mainKey];
+            if (!main) return;
+            if (sub.mainListIndex !== undefined && sub.mainListIndex !== main.listIndex) {
+                setAttributes(sub, { mainListIndex: main.listIndex });
+            }
+            // Cite oddaje treść przypisu głównego pierwszemu węzłowi
+            // w dokumencie, chyba że późniejszy deklaruje, że już ją trzyma
+            // (`contentsUsed`). Podprzypis stoi w tekście przed sekcją
+            // przypisów, więc bez tej flagi definicja wyskakuje z
+            // <references> do podprzypisu:
+            // <ref name="X" details="s. 12">{{Cytuj …}}</ref>, a w sekcji
+            // zostaje puste <ref name="X" />.
+            if (!main.contentsUsed && holdsContent(main)) {
+                setAttributes(main, { contentsUsed: true });
+                main.contentsUsed = true;
+            }
         });
     }
 
@@ -1602,8 +1646,30 @@
     // wstawianej treści. Wstawianie przerywa się wtedy wyjątkiem
     // "Cannot add a child to mwAlienMeta node" — po usuniętej treści,
     // więc artykuł zostaje pusty. Metadane wnosi nowy dokument.
+    // Po podmianie całej treści stare pozycje już nie istnieją. Bez kursora
+    // VE po zamknięciu okna ustawia się na początku dokumentu: zaznacza
+    // "Wstaw akapit" nad artykułem i przewija widok. Wracamy więc możliwie
+    // blisko miejsca, w którym kursor był.
+    function restoreCursor(surfaceModel, offset) {
+        var doc = surfaceModel.getDocument();
+        var target = Math.max(0, Math.min(offset, doc.getDocumentRange().end));
+        var nearest = doc.getNearestCursorOffset(target, -1);
+        if (nearest === -1) {
+            nearest = doc.getNearestCursorOffset(target, 1);
+        }
+        if (nearest === -1) {
+            surfaceModel.setNullSelection();
+            return;
+        }
+        surfaceModel.setLinearSelection(new ve.Range(nearest));
+    }
+
     function replaceAllVisual(surfaceModel, wikitext) {
         var doc = surfaceModel.getDocument();
+        var selection = surfaceModel.getSelection();
+        var cursor = selection instanceof ve.dm.LinearSelection
+            ? selection.getRange().start
+            : 0;
         return parseWikitextToDocument(doc, wikitext).then(function (newDoc) {
             surfaceModel.breakpoint();
             surfaceModel.change(ve.dm.TransactionBuilder.static.newFromRemoval(
@@ -1613,7 +1679,7 @@
             surfaceModel.getLinearFragment(contentRange(surfaceModel), true)
                 .insertDocument(newDoc, null);
             relinkSubReferences(surfaceModel);
-            surfaceModel.setNullSelection();
+            restoreCursor(surfaceModel, cursor);
             surfaceModel.breakpoint();
             return null;
         });
@@ -2684,6 +2750,14 @@
         return 'Dodano ' + parts.join(' oraz ') + '.';
     }
 
+    // Potwierdzenie zapisu — bez niego nie widać, czy okno coś zmieniło.
+    function buildSaveNotification(count, subRefs) {
+        var forms = { one: 'pozycja', few: 'pozycje' };
+        var plural = forms[new Intl.PluralRules('pl-PL').select(count)] || 'pozycji';
+        var what = subRefs ? 'przypisy główne' : 'bibliografię';
+        return 'Zaktualizowano ' + what + ': ' + count + ' ' + plural + '.';
+    }
+
     // =========================================================================
     //  Public API (revealing module pattern)
     // =========================================================================
@@ -2717,6 +2791,7 @@
         carryOverOdnLetters: carryOverOdnLetters,
         findDuplicateBooks: findDuplicateBooks,
         buildOdnNotification: buildOdnNotification,
+        buildSaveNotification: buildSaveNotification,
         sortKey: sortKey,
         sortBooks: sortBooks,
         loadSetting: loadSetting,
