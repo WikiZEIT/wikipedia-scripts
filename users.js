@@ -3,13 +3,13 @@
  * Wikipedystów do monitorowania
  *
  * @author: [[:pl:User:Jcubic]]
- * @date: 2026-12-13 11:52:19+0100
+ * @date: 2026-12-13 12:30:06+0100
  */
 (() => {
     const options = {
-        'wszystkie edycje': { item: '{{Lista edycji|%user% |limit=10}}', separator: '\n' },
-        'edycje w przestrzeni głównej': { item: '{{Lista edycji|%user% |limit=10 |główna=tak}}', separator: '\n' },
-        'nowe artykuły': { item: '{{Lista edycji|%user% |limit=10 |nowe=tak |główna=tak}}', separator: '\n' },
+        'wszystkie edycje': { item: '{{Lista edycji |%user% |limit=10}}', separator: '\n' },
+        'edycje w przestrzeni głównej': { item: '{{Lista edycji |%user% |limit=10 |główna=tak}}', separator: '\n' },
+        'nowe artykuły': { item: '{{Lista edycji |%user% |limit=10 |nowe=tak |główna=tak}}', separator: '\n' },
         'ciągi znaków': { item: "'%user%'", separator: ',\n' },
         'zwykła lista': { item: '%user%', separator: ', ' }
     };
